@@ -1,0 +1,225 @@
+1          /* cap input rows for the captured run */
+2          options obs=100;
+NOTE: Option OBS changed to 100.
+3
+4          libname IA ".";
+NOTE: Library IA assigned path=..
+5          data IA.IA_PMIX_SALES_HISTORY;
+6            input product_id pbo_location_id channel_cd $ gross_sales_amt sales_qty sales_dt :datetime20.;
+7            format sales_dt datetime20.;
+8          datalines;
+15         ;
+16         run;
+NOTE: DATA IA.IA_PMIX_SALES_HISTORY
+
+NOTE: Processing inline DATALINES (6 lines)
+
+NOTE: The data set IA.IA_PMIX_SALES_HISTORY has 6 observations and 6 variables.
+NOTE: DATA elapsed:
+  wall  0.00 seconds
+  cpu   0.00 seconds
+17         data IA.IA_ASSORT_MATRIX_HISTORY;
+18           input product_id pbo_location_id start_dt :datetime20. end_dt :datetime20.;
+19           format start_dt end_dt datetime20.;
+20         datalines;
+24         ;
+25         run;
+NOTE: DATA IA.IA_ASSORT_MATRIX_HISTORY
+
+NOTE: Processing inline DATALINES (3 lines)
+
+NOTE: The data set IA.IA_ASSORT_MATRIX_HISTORY has 3 observations and 4 variables.
+NOTE: DATA elapsed:
+  wall  0.00 seconds
+  cpu   0.00 seconds
+26         data IA.IA_PRICE_HISTORY;
+27           input product_id pbo_location_id gross_price_amt start_dt :datetime20. end_dt :datetime20.;
+28           format start_dt end_dt datetime20.;
+29         datalines;
+33         ;
+34         run;
+NOTE: DATA IA.IA_PRICE_HISTORY
+
+NOTE: Processing inline DATALINES (3 lines)
+
+NOTE: The data set IA.IA_PRICE_HISTORY has 3 observations and 5 variables.
+NOTE: DATA elapsed:
+  wall  0.00 seconds
+  cpu   0.00 seconds
+35         /*Создадим столбец с датами с 2020 года до февраля 2022*/
+36         proc sql;
+37         CREATE TABLE DATES_JAN2018_FEB2022 as
+38         SELECT distinct SALES_DT as DT
+39         FROM IA.IA_PMIX_SALES_HISTORY
+40         WHERE YEAR(SALES_DT) >= 2018;
+41         quit;
+NOTE: PROC SQL 
+
+NOTE: Table WORK.DATES_JAN2018_FEB2022 created, with 0 rows and 1 columns.
+NOTE: PROC SQL statement used.
+NOTE: Invalid argument to function YEAR. Missing values may be generated.
+42
+43         proc sql;
+44         CREATE TABLE DATES_JAN2018_FEB2022 as
+45         SELECT DATEPART(DT) format date9. as DT
+46         FROM DATES_JAN2018_FEB2022
+47         HAVING DT between '01JAN2018'd AND '14MAR2022'd
+48         ORDER BY DT;
+49         quit;
+NOTE: PROC SQL 
+
+WARNING: This CREATE TABLE statement recursively references the target table. A consequence of this is a possible data integrity problem.
+NOTE: Table WORK.DATES_JAN2018_FEB2022 created, with 0 rows and 1 columns.
+NOTE: PROC SQL statement used.
+50
+51
+52         /*Выбираем строки из диапазона 01.01.2018 - 14.03.2022(случаи START > END отсутствуют)*/
+53         proc sql;
+54         CREATE TABLE assort_matrix_hist_18_22 as
+55         SELECT PRODUCT_ID, PBO_LOCATION_ID,
+56         	   DATEPART(START_DT) format date9. as START_DT,
+57         	   DT,
+58         	   DATEPART(END_DT) format date9. as END_DT
+59         FROM IA.IA_ASSORT_MATRIX_HISTORY, DATES_JAN2018_FEB2022
+60         HAVING DT BETWEEN START_DT and END_DT
+61         ORDER BY DT;
+62         quit;
+NOTE: PROC SQL 
+
+NOTE: The execution of this query involves performing one or more Cartesian product joins that can not be optimized.
+NOTE: Table WORK.ASSORT_MATRIX_HIST_18_22 created, with 0 rows and 5 columns.
+NOTE: PROC SQL statement used.
+63         /*317.648.647 строк (много из них одинаковых - отличается только DT на 1 день.
+64         	Например 30 строк для каждого дня с 1 по 30 января для одного товара и ПБО)
+65         	 товаров,  ПБО, 1534 дня*/
+66
+67
+68         /*Приводим таблицу IA_PRICE_HISTORY к виду, с которым удобно работать
+69            В IA_PRICE_HISTORY мы убрали строки START > END. Так же
+70         	выделили нужный интервал дат.*/
+71         proc sql;
+72         CREATE TABLE PRICE_HIST_AFTER2018 as
+73         SELECT PRODUCT_ID, PBO_LOCATION_ID, GROSS_PRICE_AMT,
+74         	   DATEPART(START_DT) format date9. as START_DT,
+75         	   DT,
+76         	   DATEPART(END_DT) format date9. as END_DT
+77         FROM IA.IA_PRICE_HISTORY, DATES_JAN2018_FEB2022
+78         WHERE START_DT <= END_DT
+79         HAVING DT BETWEEN START_DT and END_DT;
+80         quit;
+NOTE: PROC SQL 
+
+NOTE: The execution of this query involves performing one or more Cartesian product joins that can not be optimized.
+NOTE: Table WORK.PRICE_HIST_AFTER2018 created, with 0 rows and 6 columns.
+NOTE: PROC SQL statement used.
+81         /*787.664.014 строк*/
+82
+83
+84         /*К таблице "скелета" слева джоиним цены из IA.IA_PRICE_HISTORY и смотрим покрытие.
+85         	 (Все ли периоды покрывает таблица цен) */
+86         proc sql;
+87         CREATE TABLE SKELET_ASSORT_PRHIST_AFTER2018 as
+88         SELECT a.PRODUCT_ID, a.PBO_LOCATION_ID, GROSS_PRICE_AMT, a.DT
+89         FROM assort_matrix_hist_18_22 as a LEFT JOIN PRICE_HIST_AFTER2018 as p
+90         	 ON a.PRODUCT_ID = p.PRODUCT_ID and
+91         		a.PBO_LOCATION_ID = p.PBO_LOCATION_ID and
+92         		a.DT = p.DT;
+93         quit;
+NOTE: PROC SQL 
+
+NOTE: Table WORK.SKELET_ASSORT_PRHIST_AFTER2018 created, with 0 rows and 4 columns.
+NOTE: PROC SQL statement used.
+94         /*317.648.657 строк*/
+95
+96
+97         /*Создаём таблицу из PMIX с 2018 года, меняя формат времени на date9. */
+98         proc sql;
+99         CREATE TABLE PMIX_AFTER2018 as
+100        SELECT product_id, pbo_location_id, CHANNEL_CD, gross_sales_amt, sales_qty,
+101        	   DATEPART(sales_dt) format date9. as sales_dt
+102        FROM IA.IA_PMIX_SALES_HISTORY
+103        WHERE YEAR(SALES_DT) >= 2018;
+104        quit;
+NOTE: PROC SQL 
+
+NOTE: Table WORK.PMIX_AFTER2018 created, with 0 rows and 6 columns.
+NOTE: PROC SQL statement used.
+NOTE: Invalid argument to function YEAR. Missing values may be generated.
+105        /*Получилось 390.392.549 строк. Сохранили таблицу*/
+106
+107        /*Создаём столбец с ценами для канала ALL. Если Количество проданных товаров равно
+108        нулю, то цене временно присваиваем 0, чтобы потом подтянуть цену из прайсовой матрицы.*/
+109        proc sql;
+110        CREATE TABLE PMIX_CHANNEL_ALL as
+111        SELECT *,
+112        	   case when SALES_QTY = 0 then 0
+113        				 else GROSS_SALES_AMT / SALES_QTY end as PMIX_PRICE
+114        FROM PMIX_AFTER2018
+115        WHERE CHANNEL_CD = 'ALL';
+116        quit;
+NOTE: PROC SQL 
+
+NOTE: Table WORK.PMIX_CHANNEL_ALL created, with 0 rows and 7 columns.
+NOTE: PROC SQL statement used.
+117        /*Получилось 302.914.775 строк*/
+118
+119
+120        /*Джоиним скелет и PMIX_SALES_HISTORY и находим отсутствие цен в ассортиментной матрице
+121        	среди продаж товаров в прайсовые даты*/
+122        proc sql;
+123        CREATE TABLE skelet_asort_prhist_pmix_aft2018 as
+124        SELECT sk.PRODUCT_ID, sk.PBO_LOCATION_ID, GROSS_PRICE_AMT, DT,
+125        	   GROSS_SALES_AMT, SALES_QTY, PMIX_PRICE
+126        FROM skelet_assort_prhist_after2018 as sk
+127        	 LEFT JOIN PMIX_CHANNEL_ALL as pmix
+128        	 ON sk.PRODUCT_ID = pmix.PRODUCT_ID and sk.PBO_LOCATION_ID = pmix.PBO_LOCATION_ID
+129        	    and DT = SALES_DT;
+130        quit;
+NOTE: PROC SQL 
+
+NOTE: Table WORK.SKELET_ASORT_PRHIST_PMIX_AFT2018 created, with 0 rows and 7 columns.
+NOTE: PROC SQL statement used.
+131        /*317.648.657 строк*/
+132
+133        proc sql;
+134        CREATE TABLE SKELET_AFTER2018 as
+135        SELECT PRODUCT_ID, PBO_LOCATION_ID, DT,
+136        	   case when GROSS_PRICE_AMT is null then PMIX_PRICE else GROSS_PRICE_AMT end as
+137        			GROSS_PRICE_AMT,
+138        	   case when GROSS_SALES_AMT is null then 0 else GROSS_SALES_AMT end as
+139        			GROSS_SALES_AMT,
+140        	   case when SALES_QTY is null then 0 else SALES_QTY end as
+141        			SALES_QTY,
+142        	   case when PMIX_PRICE is null or PMIX_PRICE = 0 or
+143        				 (PMIX_PRICE / GROSS_PRICE_AMT < 1.01 and
+144        				 PMIX_PRICE / GROSS_PRICE_AMT > 0.99) then GROSS_PRICE_AMT
+145        				 else PMIX_PRICE end as
+146        			PMIX_PRICE
+147        FROM skelet_asort_prhist_pmix_aft2018;
+148        quit;
+NOTE: PROC SQL 
+
+NOTE: Table WORK.SKELET_AFTER2018 created, with 0 rows and 7 columns.
+NOTE: PROC SQL statement used.
+149        /*317.648.657 строк*/
+150
+151
+152
+153        /*Проверяем долю нулей*/
+154        proc sql;
+155        select count(*)
+156        from SKELET_AFTER2018
+157        where SALES_QTY = 0;
+158        quit;
+NOTE: PROC SQL 
+
+NOTE: PROC SQL statement used.
+159        /*31.478.403 строк или 9.91%*/
+160
+161        proc sql;
+162        select count(*) from SKELET_AFTER2018 where pmix_price is null;
+163        quit;
+NOTE: PROC SQL 
+
+NOTE: PROC SQL statement used.
+164        /*909.313 строк*/
