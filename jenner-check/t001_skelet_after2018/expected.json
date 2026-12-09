@@ -1,0 +1,15 @@
+{
+  "_captured_at": "2026-12-09T09:37:35.297721Z",
+  "_captured_run_id": "r_795d6725c79c4bebaa278a52567364a6",
+  "status": "ok",
+  "exit_code": 1,
+  "log_contains": [
+    "NOTE: Table WORK.SKELET_AFTER2018 created, with 0 rows and 7 columns.",
+    "NOTE: Table WORK.PMIX_CHANNEL_ALL created, with 0 rows and 7 columns.",
+    "NOTE: Table WORK.PRICE_HIST_AFTER2018 created, with 0 rows and 6 columns."
+  ],
+  "log_does_not_contain": [
+    "ERROR:",
+    "[JENNER-ERROR"
+  ]
+}
